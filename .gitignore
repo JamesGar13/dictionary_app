@@ -7,6 +7,7 @@ __pycache__/
 
 # Локальні дані, медіа та секрети
 data/yt_browser.json
+data/secrets.json
 data/ai_media/
 data/notes_media/
 data/music/
