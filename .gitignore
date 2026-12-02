@@ -1,0 +1,19 @@
+# Віртуальне середовище та кеш Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Локальні дані, медіа та секрети
+data/yt_browser.json
+data/ai_media/
+data/notes_media/
+data/music/
+*.wav
+*.mp3
+
+# Системні та редакторські файли
+.DS_Store
+Thumbs.db
+.vscode/
