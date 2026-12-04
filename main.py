@@ -1,4 +1,10 @@
+import os
+from pathlib import Path
+import threading
 import flet as ft
+from PIL import Image, ImageDraw
+import pystray
+
 from desk_table.view import DeskTableView
 from pomodoro_timer.view import PomodoroTimerView
 from notes.view import NotesView
@@ -13,6 +19,66 @@ PALETTE = {
     "content": "#80FFF7",
     "accent": "#80FFB7",
 }
+
+ASSETS_DIR = Path(__file__).parent / "assets"
+APP_PNG_PATH = ASSETS_DIR / "app_icon.png"
+APP_ICO_PATH = ASSETS_DIR / "app_icon.ico"
+
+
+def _ensure_ico_file() -> Path | None:
+    """Повертає шлях до .ico іконки, створюючи її з PNG при потребі."""
+    if APP_ICO_PATH.exists():
+        return APP_ICO_PATH
+
+    if APP_PNG_PATH.exists():
+        try:
+            ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+            img = Image.open(APP_PNG_PATH).convert("RGBA")
+            img.save(
+                APP_ICO_PATH,
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48), (64, 64)],
+            )
+            return APP_ICO_PATH
+        except Exception as ex:
+            print(f"[ICON] Не вдалося створити .ico: {ex}")
+
+    return None
+
+
+def _create_tray_image() -> Image.Image:
+    """Завантажує іконку з файлу або малює запасну для системного трею."""
+    ico_path = _ensure_ico_file()
+    if ico_path and ico_path.exists():
+        return Image.open(ico_path).convert("RGBA")
+
+    if APP_PNG_PATH.exists():
+        return Image.open(APP_PNG_PATH).convert("RGBA")
+
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([6, 6, 58, 58], radius=14, fill="#8088FF")
+    draw.ellipse([20, 20, 44, 44], fill="#80FFB7")
+    return img
+
+
+def _stop_all_audio(right_panel: LofiPlayerPanel | None = None):
+    """Зупиняє або ставить на паузу аудіо, щоб зменшити навантаження у фоні."""
+    if right_panel is not None:
+        try:
+            right_panel.is_playing = False
+            right_panel.service.pause_toggle()
+        except Exception:
+            pass
+
+    try:
+        import pygame
+
+        if pygame.mixer.get_init():
+            pygame.mixer.music.stop()
+            pygame.mixer.quit()
+    except Exception:
+        pass
 
 
 class LeftContainer(ft.Container):
@@ -61,12 +127,22 @@ class LeftContainer(ft.Container):
 
 
 def main(page: ft.Page):
+    print("[APP] Запуск Dictionary App...")
     page.title = "Dictionary App"
     page.window.width = 1400
     page.window.height = 700
     page.window.resizable = False
+    page.window.prevent_close = True
     page.vertical_alignment = ft.MainAxisAlignment.CENTER
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
+
+    ico_path = _ensure_ico_file()
+    if ico_path and ico_path.exists():
+        page.window.icon = str(ico_path.resolve())
+    elif APP_PNG_PATH.exists():
+        page.window.icon = str(APP_PNG_PATH.resolve())
+
+    tray_icon_holder: dict[str, pystray.Icon | None] = {"icon": None}
 
     # 1. Плеєр справа
     right_panel = LofiPlayerPanel(width=240, height=600, bgcolor=PALETTE["sidebar"])
@@ -93,6 +169,64 @@ def main(page: ft.Page):
         content=calendar_view,
     )
 
+    async def _hide_to_tray_async():
+        print("[TRAY] Приховуємо вікно у трей...")
+        if right_panel.is_playing:
+            try:
+                right_panel.service.pause_toggle()
+                right_panel.is_playing = False
+                right_panel.play_btn.icon = ft.Icons.PLAY_ARROW_ROUNDED
+                right_panel.update()
+            except Exception:
+                pass
+        page.window.visible = False
+        page.window.skip_task_bar = True
+        page.update()
+
+    async def _show_from_tray_async():
+        print("[TRAY] Відновлюємо вікно з трею...")
+        page.window.visible = True
+        page.window.minimized = False
+        page.window.skip_task_bar = False
+        page.update()
+        await page.window.to_front()
+
+    def show_window(icon=None, item=None):
+        page.run_task(_show_from_tray_async)
+
+    def exit_app(icon=None, item=None):
+        print("[TRAY] Повний вихід із програми...")
+        _stop_all_audio(right_panel)
+        tray = tray_icon_holder["icon"]
+        if tray is not None:
+            try:
+                tray.stop()
+            except Exception:
+                pass
+        os._exit(0)
+
+    def start_tray():
+        print("[TRAY] Іконка трею запущена.")
+        menu = pystray.Menu(
+            pystray.MenuItem("Відкрити", show_window, default=True),
+            pystray.MenuItem("Вийти", exit_app),
+        )
+        icon = pystray.Icon(
+            "DictionaryApp",
+            _create_tray_image(),
+            "Dictionary App",
+            menu,
+        )
+        tray_icon_holder["icon"] = icon
+        icon.run()
+
+    def on_window_event(e: ft.WindowEvent):
+        event_name = str(e.type).lower()
+        if e.type == ft.WindowEventType.CLOSE or event_name.endswith("close"):
+            page.run_task(_hide_to_tray_async)
+
+    page.window.on_event = on_window_event
+
     def on_keyboard(e: ft.KeyboardEvent):
         if e.ctrl and e.key.upper() == "V":
             if main_content.content == notes_view:
@@ -103,6 +237,7 @@ def main(page: ft.Page):
     page.on_keyboard_event = on_keyboard
 
     def handle_menu_click(section: str):
+        print(f"[NAV] Перехід у розділ: {section}")
         if section == "tasks":
             main_content.content = desk_view
         elif section == "notes":
@@ -137,6 +272,8 @@ def main(page: ft.Page):
             ],
         )
     )
+
+    threading.Thread(target=start_tray, daemon=True).start()
 
 
 if __name__ == "__main__":
