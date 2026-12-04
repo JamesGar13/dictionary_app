@@ -6,6 +6,7 @@ from music_player.view import LofiPlayerPanel
 from ai_chat.view import AIChatView
 from video_player.view import VideoPlayerView
 from calendar_view.view import CalendarView
+from weather_view.view import WeatherView
 
 PALETTE = {
     "sidebar": "#80C8FF",
@@ -29,6 +30,7 @@ class LeftContainer(ft.Container):
             ("Tasks", "tasks"),
             ("Notes", "notes"),
             ("Calendar", "calendar"),
+            ("Weather", "weather"),
             ("AI Chat", "ai"),
             ("Video", "video"),
             ("Timer", "timer"),
@@ -75,6 +77,7 @@ def main(page: ft.Page):
     calendar_view = CalendarView(width=880, height=600)
     ai_view = AIChatView(width=880, height=600)
     video_view = VideoPlayerView(width=880, height=600)
+    weather_view = WeatherView(width=880, height=600)
     timer_view = PomodoroTimerView(
         width=880,
         height=600,
@@ -112,6 +115,11 @@ def main(page: ft.Page):
             main_content.content = video_view
         elif section == "timer":
             main_content.content = timer_view
+        elif section == "weather":
+            main_content.content = weather_view
+            main_content.update()
+            weather_view.ensure_loaded()
+            return
         else:
             main_content.content = ft.Text(
                 f"Розділ: {section.capitalize()}", size=28, weight=ft.FontWeight.W_500
