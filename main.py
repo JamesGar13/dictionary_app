@@ -4,6 +4,7 @@ import threading
 import flet as ft
 from PIL import Image, ImageDraw
 import pystray
+import subprocess
 
 from desk_table.view import DeskTableView
 from pomodoro_timer.view import PomodoroTimerView
@@ -24,6 +25,17 @@ ASSETS_DIR = Path(__file__).parent / "assets"
 APP_PNG_PATH = ASSETS_DIR / "app_icon.png"
 APP_ICO_PATH = ASSETS_DIR / "app_icon.ico"
 
+def _kill_process_tree(pid: int):
+    """Завершує процес разом із усіма його дочірніми процесами у Windows."""
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except Exception:
+        pass
 
 def _ensure_ico_file() -> Path | None:
     """Повертає шлях до .ico іконки, створюючи її з PNG при потребі."""
@@ -197,12 +209,16 @@ def main(page: ft.Page):
     def exit_app(icon=None, item=None):
         print("[TRAY] Повний вихід із програми...")
         _stop_all_audio(right_panel)
+
         tray = tray_icon_holder["icon"]
         if tray is not None:
             try:
                 tray.stop()
             except Exception:
                 pass
+
+        current_pid = os.getpid()
+        _kill_process_tree(current_pid)
         os._exit(0)
 
     def start_tray():
