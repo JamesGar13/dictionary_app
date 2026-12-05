@@ -14,6 +14,7 @@ from ai_chat.view import AIChatView
 from video_player.view import VideoPlayerView
 from calendar_view.view import CalendarView
 from weather_view.view import WeatherView
+from translator_view.view import TranslatorView
 
 PALETTE = {
     "sidebar": "#80C8FF",
@@ -107,6 +108,7 @@ class LeftContainer(ft.Container):
             ("Home", "home"),
             ("Tasks", "tasks"),
             ("Notes", "notes"),
+            ("Translator", "translator"),
             ("Calendar", "calendar"),
             ("Weather", "weather"),
             ("AI Chat", "ai"),
@@ -166,6 +168,7 @@ def main(page: ft.Page):
     ai_view = AIChatView(width=880, height=600)
     video_view = VideoPlayerView(width=880, height=600)
     weather_view = WeatherView(width=880, height=600)
+    translator_view = TranslatorView(width=880, height=600)
     timer_view = PomodoroTimerView(
         width=880,
         height=600,
@@ -271,6 +274,8 @@ def main(page: ft.Page):
             main_content.update()
             weather_view.ensure_loaded()
             return
+        elif section == "translator":
+            main_content.content = translator_view
         else:
             main_content.content = ft.Text(
                 f"Розділ: {section.capitalize()}", size=28, weight=ft.FontWeight.W_500
