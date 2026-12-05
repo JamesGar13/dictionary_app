@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 import pystray
 import subprocess
 
+from home_view.view import HomeView
 from desk_table.view import DeskTableView
 from pomodoro_timer.view import PomodoroTimerView
 from notes.view import NotesView
@@ -26,6 +27,7 @@ ASSETS_DIR = Path(__file__).parent / "assets"
 APP_PNG_PATH = ASSETS_DIR / "app_icon.png"
 APP_ICO_PATH = ASSETS_DIR / "app_icon.ico"
 
+
 def _kill_process_tree(pid: int):
     """Завершує процес разом із усіма його дочірніми процесами у Windows."""
     try:
@@ -37,6 +39,7 @@ def _kill_process_tree(pid: int):
         )
     except Exception:
         pass
+
 
 def _ensure_ico_file() -> Path | None:
     """Повертає шлях до .ico іконки, створюючи її з PNG при потребі."""
@@ -104,40 +107,99 @@ class LeftContainer(ft.Container):
             border_radius=12,
         )
         self.on_select = on_select
+        self.active_key = "home"
+        self.buttons_map: dict[str, ft.Button] = {}
+
+        # Відсортовані розділи за логікою використання
         menu_items = [
-            ("Home", "home"),
-            ("Tasks", "tasks"),
-            ("Notes", "notes"),
-            ("Translator", "translator"),
-            ("Calendar", "calendar"),
-            ("Weather", "weather"),
-            ("AI Chat", "ai"),
-            ("Video", "video"),
-            ("Timer", "timer"),
+            ("Home", "home", ft.Icons.HOME_ROUNDED),
+            ("Tasks", "tasks", ft.Icons.CHECK_CIRCLE_OUTLINE_ROUNDED),
+            ("Notes", "notes", ft.Icons.EDIT_NOTE_ROUNDED),
+            ("Calendar", "calendar", ft.Icons.CALENDAR_MONTH_ROUNDED),
+            ("Timer", "timer", ft.Icons.TIMER_ROUNDED),
+            ("Translator", "translator", ft.Icons.TRANSLATE_ROUNDED),
+            ("Weather", "weather", ft.Icons.WB_SUNNY_ROUNDED),
+            ("AI Chat", "ai", ft.Icons.SMART_TOY_ROUNDED),
+            ("Video", "video", ft.Icons.ONDEMAND_VIDEO_ROUNDED),
         ]
+
+        for label, key, icon in menu_items:
+            self.buttons_map[key] = self._create_button(label, key, icon)
+
+        # Прокручуваний список кнопок (слайдер вниз/вгору для нових розділів)
+        self.menu_list = ft.Column(
+            spacing=10,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=list(self.buttons_map.values()),
+        )
+
         self.content = ft.Column(
             spacing=10,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Text("MENU", size=20, weight=ft.FontWeight.BOLD),
                 ft.Divider(height=8, color=ft.Colors.BLACK_26),
-                *[self._create_button(label, key) for label, key in menu_items],
+                self.menu_list,
             ],
         )
 
-    def _create_button(self, text: str, section_key: str) -> ft.Button:
+    def _create_button(self, text: str, section_key: str, icon) -> ft.Button:
+        is_active = section_key == self.active_key
         return ft.Button(
-            content=text,
-            width=160,
-            height=42,
-            on_click=lambda _: self.on_select(section_key) if self.on_select else None,
+            width=162,
+            height=44,
+            on_click=lambda _, k=section_key: self._handle_click(k),
+            content=ft.Row(
+                spacing=10,
+                alignment=ft.MainAxisAlignment.START,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(icon, size=18, color=ft.Colors.BLACK_87),
+                    ft.Text(
+                        text,
+                        size=14,
+                        weight=ft.FontWeight.BOLD if is_active else ft.FontWeight.W_500,
+                        color=ft.Colors.BLACK,
+                    ),
+                ],
+            ),
             style=ft.ButtonStyle(
+                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
                 shape=ft.RoundedRectangleBorder(radius=10),
-                bgcolor=PALETTE["content"],
+                bgcolor=PALETTE["accent"] if is_active else PALETTE["content"],
                 color=ft.Colors.BLACK,
                 overlay_color=PALETTE["accent"],
             ),
         )
+
+    def _handle_click(self, section_key: str):
+        self.set_active(section_key)
+        if self.on_select:
+            self.on_select(section_key)
+
+    def set_active(self, section_key: str):
+        """Підсвічує активний розділ у боковому меню."""
+        self.active_key = section_key
+        for key, btn in self.buttons_map.items():
+            is_active = key == section_key
+            btn.style = ft.ButtonStyle(
+                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                shape=ft.RoundedRectangleBorder(radius=10),
+                bgcolor=PALETTE["accent"] if is_active else PALETTE["content"],
+                color=ft.Colors.BLACK,
+                overlay_color=PALETTE["accent"],
+            )
+            # Оновлюємо жирність тексту всередині Row
+            if isinstance(btn.content, ft.Row) and len(btn.content.controls) > 1:
+                label_ctrl = btn.content.controls[1]
+                if isinstance(label_ctrl, ft.Text):
+                    label_ctrl.weight = (
+                        ft.FontWeight.BOLD if is_active else ft.FontWeight.W_500
+                    )
+        if self.page is not None:
+            self.update()
 
 
 def main(page: ft.Page):
@@ -175,13 +237,50 @@ def main(page: ft.Page):
         on_sound_start=lambda: page.run_task(right_panel.duck_volume),
     )
 
+    left_menu: LeftContainer | None = None
+
+    def handle_menu_click(section: str):
+        print(f"[NAV] Перехід у розділ: {section}")
+        if left_menu is not None:
+            left_menu.set_active(section)
+
+        if section == "home":
+            main_content.content = home_view
+        elif section == "tasks":
+            main_content.content = desk_view
+        elif section == "notes":
+            main_content.content = notes_view
+        elif section == "calendar":
+            main_content.content = calendar_view
+        elif section == "ai":
+            main_content.content = ai_view
+        elif section == "video":
+            main_content.content = video_view
+        elif section == "timer":
+            main_content.content = timer_view
+        elif section == "weather":
+            main_content.content = weather_view
+            main_content.update()
+            weather_view.ensure_loaded()
+            return
+        elif section == "translator":
+            main_content.content = translator_view
+        else:
+            main_content.content = ft.Text(
+                f"Розділ: {section.capitalize()}", size=28, weight=ft.FontWeight.W_500
+            )
+        main_content.update()
+
+    home_view = HomeView(on_navigate=handle_menu_click, width=880, height=600)
+    left_menu = LeftContainer(on_select=handle_menu_click)
+
     main_content = ft.Container(
         width=880,
         height=600,
         bgcolor=PALETTE["content"],
         border_radius=12,
         alignment=ft.Alignment.CENTER,
-        content=calendar_view,
+        content=home_view,
     )
 
     async def _hide_to_tray_async():
@@ -255,39 +354,12 @@ def main(page: ft.Page):
 
     page.on_keyboard_event = on_keyboard
 
-    def handle_menu_click(section: str):
-        print(f"[NAV] Перехід у розділ: {section}")
-        if section == "tasks":
-            main_content.content = desk_view
-        elif section == "notes":
-            main_content.content = notes_view
-        elif section == "calendar":
-            main_content.content = calendar_view
-        elif section == "ai":
-            main_content.content = ai_view
-        elif section == "video":
-            main_content.content = video_view
-        elif section == "timer":
-            main_content.content = timer_view
-        elif section == "weather":
-            main_content.content = weather_view
-            main_content.update()
-            weather_view.ensure_loaded()
-            return
-        elif section == "translator":
-            main_content.content = translator_view
-        else:
-            main_content.content = ft.Text(
-                f"Розділ: {section.capitalize()}", size=28, weight=ft.FontWeight.W_500
-            )
-        main_content.update()
-
     page.add(
         ft.Row(
             spacing=15,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
-                LeftContainer(on_select=handle_menu_click),
+                left_menu,
                 main_content,
                 right_panel,
             ],
