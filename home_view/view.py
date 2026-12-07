@@ -7,6 +7,7 @@ from pathlib import Path
 import random
 import webbrowser
 import flet as ft
+import requests
 
 from calendar_view.storage import CalendarStorage
 from weather_view.service import WeatherService
@@ -42,7 +43,9 @@ class HomeView(ft.Container):
         self.calendar_storage = CalendarStorage()
         self.weather_service = WeatherService()
         self._weather_loaded = False
+        self._cat_loaded = False
         self._current_affirmation: str | None = None
+        self._seen_urls: set[str] = set()
 
         # Стан міні-календаря
         self.today = date.today()
@@ -97,7 +100,7 @@ class HomeView(ft.Container):
             ),
         )
 
-        # 2. Блок афірмацій (нижній лівий) + маленька кнопка випадкового перезапуску
+        # 2. Блок афірмацій / випадкових смішних котиків з інтернету
         self.affirmation_slot = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER,
@@ -112,7 +115,7 @@ class HomeView(ft.Container):
             border_radius=15,
             border=ft.Border.all(1, ft.Colors.BLACK_26),
             alignment=ft.Alignment.CENTER,
-            tooltip="Випадкова афірмація",
+            tooltip="Новий котик / афірмація",
             ink=True,
             on_click=self._shuffle_affirmation,
             content=ft.Icon(
@@ -242,7 +245,7 @@ class HomeView(ft.Container):
             ],
         )
 
-        self._set_random_affirmation(initial=True)
+        self._set_local_fallback_affirmation(initial=True)
         self._render_mini_calendar()
         self._render_shortcuts()
 
@@ -251,6 +254,9 @@ class HomeView(ft.Container):
         if not self._weather_loaded:
             self._weather_loaded = True
             self._trigger_weather_load()
+        if not self._cat_loaded:
+            self._cat_loaded = True
+            self._shuffle_affirmation()
 
     def _safe_update(self):
         if self.page is not None:
@@ -260,8 +266,75 @@ class HomeView(ft.Container):
         if self.on_navigate:
             self.on_navigate(key)
 
-    # --- Афірмації (випадковий вибір з assets/affirmations/) ---
-    def _get_affirmation_images(self) -> list[Path]:
+    # --- Випадкове фото funny cats з інтернету + локальний fallback ---
+    def _fetch_funny_cat_url(self) -> str:
+        """Отримує випадкове фото тваринок із кількох джерел без повторів."""
+        def from_cataas(tag: str | None = None) -> str:
+            nonce = random.randint(1, 10_000_000)
+            base = f"https://cataas.com/cat/{tag}" if tag else "https://cataas.com/cat"
+            resp = requests.get(f"{base}?json=true&_={nonce}", timeout=5)
+            resp.raise_for_status()
+            raw_url = resp.json().get("url")
+            if not raw_url:
+                raise ValueError("Empty Cataas URL")
+            return f"https://cataas.com{raw_url}" if raw_url.startswith("/") else raw_url
+
+        def from_thecatapi() -> str:
+            resp = requests.get("https://api.thecatapi.com/v1/images/search", timeout=5)
+            resp.raise_for_status()
+            return resp.json()[0]["url"]
+
+        def from_dog_ceo() -> str:
+            resp = requests.get("https://dog.ceo/api/breeds/image/random", timeout=5)
+            resp.raise_for_status()
+            return resp.json()["message"]
+
+        def from_randomfox() -> str:
+            resp = requests.get("https://randomfox.ca/floof/", timeout=5)
+            resp.raise_for_status()
+            return resp.json()["image"]
+
+        sources = [
+            lambda: from_cataas("funny"),
+            lambda: from_cataas("meme"),
+            lambda: from_cataas("cute"),
+            lambda: from_cataas("kitten"),
+            lambda: from_cataas("sleepy"),
+            lambda: from_cataas("orange"),
+            lambda: from_cataas("box"),
+            lambda: from_cataas(None),
+            from_thecatapi,
+            from_thecatapi,
+            from_dog_ceo,
+            from_dog_ceo,
+            from_randomfox,
+        ]
+
+        # Пробуємо до 5 разів знайти фото, якого ще не було в цій сесії
+        last_url: str | None = None
+        for _ in range(5):
+            random.shuffle(sources)
+            for fetch_fn in sources:
+                try:
+                    url = fetch_fn()
+                    if not url:
+                        continue
+                    last_url = url
+                    if url not in self._seen_urls:
+                        self._seen_urls.add(url)
+                        if len(self._seen_urls) > 40:
+                            self._seen_urls.pop()
+                        return url
+                    break
+                except Exception:
+                    continue
+
+        if last_url:
+            return last_url
+
+        raise RuntimeError("Не вдалося отримати фото з жодного джерела")
+
+    def _get_local_affirmation_images(self) -> list[Path]:
         assets_dir = Path(__file__).resolve().parent.parent / "assets"
         aff_dir = assets_dir / "affirmations"
         allowed_ext = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -274,26 +347,48 @@ class HomeView(ft.Container):
                     if p.is_file() and p.suffix.lower() in allowed_ext
                 )
             )
-
-        # Запасна підтримка одиночного файлу assets/affirmation.*
-        for ext in ("png", "jpg", "jpeg", "webp"):
-            single = assets_dir / f"affirmation.{ext}"
-            if single.exists() and single not in images:
-                images.append(single)
-
         return images
 
     def _shuffle_affirmation(self, _=None):
-        self._set_random_affirmation(initial=False)
+        if self.page is not None:
+            self.page.run_task(self._load_random_cat_async)
+        else:
+            self._set_local_fallback_affirmation(initial=True)
 
-    def _set_random_affirmation(self, initial: bool = False):
-        images = self._get_affirmation_images()
+    async def _load_random_cat_async(self):
+        # Показуємо компактний індикатор завантаження поверх/замість картинки
+        self.affirmation_slot.content = ft.Column(
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+            controls=[
+                ft.ProgressRing(width=24, height=24, stroke_width=2.5, color="#8088FF"),
+                ft.Text("Шукаємо смішного котика...", size=12, color=ft.Colors.BLACK_54),
+            ],
+        )
+        self._safe_update()
+
+        try:
+            cat_url = await asyncio.to_thread(self._fetch_funny_cat_url)
+            self._current_affirmation = cat_url
+            self.affirmation_slot.content = ft.Image(
+                src=cat_url,
+                fit=ft.BoxFit.COVER,
+                width=410,
+                height=260,
+            )
+            self._safe_update()
+        except Exception:
+            # Якщо немає інтернету — підставляємо локальне фото або фразу
+            self._set_local_fallback_affirmation(initial=False)
+
+    def _set_local_fallback_affirmation(self, initial: bool = False):
+        images = self._get_local_affirmation_images()
 
         if images:
             candidates = [str(p) for p in images if str(p) != self._current_affirmation]
             chosen_path = random.choice(candidates or [str(p) for p in images])
             self._current_affirmation = chosen_path
-
             self.affirmation_slot.content = ft.Image(
                 src=chosen_path,
                 fit=ft.BoxFit.COVER,
@@ -304,7 +399,6 @@ class HomeView(ft.Container):
             candidates = [t for t in FALLBACK_AFFIRMATIONS if t != self._current_affirmation]
             chosen_text = random.choice(candidates or FALLBACK_AFFIRMATIONS)
             self._current_affirmation = chosen_text
-
             self.affirmation_slot.content = ft.Container(
                 padding=16,
                 gradient=ft.LinearGradient(
@@ -313,25 +407,12 @@ class HomeView(ft.Container):
                     colors=["#8088FF", "#80C8FF", "#80FFB7"],
                 ),
                 alignment=ft.Alignment.CENTER,
-                content=ft.Column(
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=6,
-                    controls=[
-                        ft.Text(
-                            chosen_text,
-                            size=17,
-                            weight=ft.FontWeight.BOLD,
-                            color=ft.Colors.WHITE,
-                            text_align=ft.TextAlign.CENTER,
-                        ),
-                        ft.Text(
-                            "Додай фото у папку assets/affirmations/",
-                            size=11,
-                            color=ft.Colors.WHITE,
-                            text_align=ft.TextAlign.CENTER,
-                        ),
-                    ],
+                content=ft.Text(
+                    chosen_text,
+                    size=17,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.WHITE,
+                    text_align=ft.TextAlign.CENTER,
                 ),
             )
 
