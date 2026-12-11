@@ -1,1 +1,10 @@
-[]
+[
+    {
+        "id": 1796640609767,
+        "source": "Я хочу купити хурму.",
+        "translation": "Chci si koupit kaki.",
+        "source_lang": "uk",
+        "target_lang": "cs",
+        "created_at": "2026-12-07 12:50"
+    }
+]

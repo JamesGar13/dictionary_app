@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 import random
 import webbrowser
@@ -44,6 +44,7 @@ class HomeView(ft.Container):
         self.weather_service = WeatherService()
         self._weather_loaded = False
         self._cat_loaded = False
+        self._clock_started = False
         self._current_affirmation: str | None = None
         self._seen_urls: set[str] = set()
 
@@ -145,7 +146,40 @@ class HomeView(ft.Container):
             controls=[weather_card, affirmation_card],
         )
 
-        # 3. Міні-календар (правий блок)
+        # 3. Годинник + Міні-календар (правий блок)
+        self.clock_label = ft.Text(
+            datetime.now().strftime("%H:%M:%S"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color="#8088FF",
+        )
+        self.clock_date_label = ft.Text(
+            self._format_full_date_ua(self.today),
+            size=12,
+            color=ft.Colors.BLACK_54,
+        )
+
+        clock_header = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+            bgcolor="#F4F6FF",
+            border_radius=10,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Row(
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(ft.Icons.ACCESS_TIME_ROUNDED, size=20, color="#8088FF"),
+                            self.clock_label,
+                        ],
+                    ),
+                    self.clock_date_label,
+                ],
+            ),
+        )
+
         self.cal_month_label = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
         self.cal_grid = ft.Column(spacing=4, expand=True)
         self.cal_day_info = ft.Text(
@@ -164,6 +198,7 @@ class HomeView(ft.Container):
             content=ft.Column(
                 spacing=6,
                 controls=[
+                    clock_header,
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
@@ -251,6 +286,10 @@ class HomeView(ft.Container):
 
     def did_mount(self):
         self._render_mini_calendar()
+        self._update_clock_text()
+        if self.page is not None and not self._clock_started:
+            self._clock_started = True
+            self.page.run_task(self._clock_loop)
         if not self._weather_loaded:
             self._weather_loaded = True
             self._trigger_weather_load()
@@ -265,6 +304,31 @@ class HomeView(ft.Container):
     def _go_section(self, key: str):
         if self.on_navigate:
             self.on_navigate(key)
+
+    # --- Годинник над календарем ---
+    def _format_full_date_ua(self, d: date) -> str:
+        weekday_name = WEEKDAYS_UA[d.weekday()]
+        month_name = MONTHS_SHORT_UA[d.month]
+        return f"{weekday_name}, {d.day} {month_name} {d.year}"
+
+    def _update_clock_text(self):
+        now = datetime.now()
+        self.clock_label.value = now.strftime("%H:%M:%S")
+        if now.date() != self.today:
+            self.today = now.date()
+            self.clock_date_label.value = self._format_full_date_ua(self.today)
+            self._render_mini_calendar()
+
+    async def _clock_loop(self):
+        while self.page is not None:
+            self._update_clock_text()
+            if self.page is not None:
+                try:
+                    self.clock_label.update()
+                    self.clock_date_label.update()
+                except Exception:
+                    pass
+            await asyncio.sleep(1)
 
     # --- Випадкове фото funny cats з інтернету + локальний fallback ---
     def _fetch_funny_cat_url(self) -> str:
@@ -310,7 +374,6 @@ class HomeView(ft.Container):
             from_randomfox,
         ]
 
-        # Пробуємо до 5 разів знайти фото, якого ще не було в цій сесії
         last_url: str | None = None
         for _ in range(5):
             random.shuffle(sources)
@@ -356,7 +419,6 @@ class HomeView(ft.Container):
             self._set_local_fallback_affirmation(initial=True)
 
     async def _load_random_cat_async(self):
-        # Показуємо компактний індикатор завантаження поверх/замість картинки
         self.affirmation_slot.content = ft.Column(
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -379,7 +441,6 @@ class HomeView(ft.Container):
             )
             self._safe_update()
         except Exception:
-            # Якщо немає інтернету — підставляємо локальне фото або фразу
             self._set_local_fallback_affirmation(initial=False)
 
     def _set_local_fallback_affirmation(self, initial: bool = False):
@@ -500,6 +561,7 @@ class HomeView(ft.Container):
         self.selected_date = self.today
         self.view_year = self.today.year
         self.view_month = self.today.month
+        self.clock_date_label.value = self._format_full_date_ua(self.today)
         self._render_mini_calendar()
         self._safe_update()
 
@@ -519,7 +581,7 @@ class HomeView(ft.Container):
             row_cells = []
             for day_num in week:
                 if day_num == 0:
-                    row_cells.append(ft.Container(width=38, height=34))
+                    row_cells.append(ft.Container(width=38, height=32))
                     continue
 
                 d_obj = date(self.view_year, self.view_month, day_num)
@@ -534,7 +596,7 @@ class HomeView(ft.Container):
 
                 cell = ft.Container(
                     width=38,
-                    height=34,
+                    height=32,
                     bgcolor=bg,
                     border=border,
                     border_radius=8,
@@ -717,7 +779,6 @@ class HomeView(ft.Container):
             )
             self.shortcuts_row.controls.append(card)
 
-        # Кнопка "+ Додати ярлик" у кінці слайдера
         add_btn = ft.Container(
             width=96,
             padding=4,
