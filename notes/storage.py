@@ -15,24 +15,56 @@ class NotesStorage:
         self.media_dir = Path(media_dir)
         self._ensure_storage()
 
+    def _default_data(self) -> dict:
+        return {
+            "groups": [
+                {
+                    "id": 1,
+                    "name": "Загальні",
+                    "notes": [],
+                }
+            ]
+        }
+
     def _ensure_storage(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.media_dir.mkdir(parents=True, exist_ok=True)
         if not self.path.exists() or self.path.stat().st_size == 0:
-            self.save_notes([])
+            self.save_data(self._default_data())
 
-    def load_notes(self) -> list[dict]:
+    def load_data(self) -> dict:
         try:
             with self.path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data if isinstance(data, list) else []
-        except (json.JSONDecodeError, OSError):
-            self.save_notes([])
-            return []
 
-    def save_notes(self, notes: list[dict]):
+            # Автоматична міграція зі старого формату (список нотаток -> група "Загальні")
+            if isinstance(data, list):
+                migrated = {
+                    "groups": [
+                        {
+                            "id": 1,
+                            "name": "Загальні",
+                            "notes": data,
+                        }
+                    ]
+                }
+                self.save_data(migrated)
+                return migrated
+
+            if isinstance(data, dict) and isinstance(data.get("groups"), list) and data["groups"]:
+                return data
+
+            default = self._default_data()
+            self.save_data(default)
+            return default
+        except (json.JSONDecodeError, OSError):
+            default = self._default_data()
+            self.save_data(default)
+            return default
+
+    def save_data(self, data: dict):
         with self.path.open("w", encoding="utf-8") as f:
-            json.dump(notes, f, ensure_ascii=False, indent=4)
+            json.dump(data, f, ensure_ascii=False, indent=4)
 
     def copy_image_file(self, source_path: str) -> str:
         """Копіює вибране з провідника фото у папку проєкту."""
@@ -49,14 +81,12 @@ class NotesStorage:
         except Exception:
             return None
 
-        # Варіант 1: у буфері саме зображення (наприклад, скріншот Win+Shift+S)
         if isinstance(clip_data, Image.Image):
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             dest = self.media_dir / f"clip_{timestamp}.png"
             clip_data.save(dest, "PNG")
             return str(dest)
 
-        # Варіант 2: у буфері скопійований файл картинки з провідника
         if isinstance(clip_data, list):
             for item in clip_data:
                 p = Path(item)

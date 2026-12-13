@@ -1,13 +1,13 @@
 from datetime import datetime
 from pathlib import Path
-import flet as ft
-from .storage import NotesStorage
 import tkinter as tk
 from tkinter import filedialog
+import flet as ft
+from .storage import NotesStorage
 
 
 class NotesView(ft.Container):
-    def __init__(self, width: int = 1000, height: int = 600):
+    def __init__(self, width: int = 880, height: int = 600):
         super().__init__(
             width=width,
             height=height,
@@ -16,19 +16,69 @@ class NotesView(ft.Container):
             border_radius=12,
         )
         self.storage = NotesStorage()
-        self.notes = self.storage.load_notes()
+        self.data = self.storage.load_data()
+        self.current_group_idx = 0
         self.pending_image_path: str | None = None
 
-
-        # Пошук по нотатках
+        # Пошук по нотатках активної групи
         self.search_input = ft.TextField(
-            hint_text="Пошук по занотованих матеріалах...",
+            hint_text="Пошук у поточній групі...",
             prefix_icon=ft.Icons.SEARCH,
             bgcolor=ft.Colors.WHITE,
             border_radius=10,
-            height=42,
+            height=40,
             content_padding=ft.Padding(left=12, top=4, right=12, bottom=4),
             on_change=lambda _: self._render_feed(),
+        )
+
+        # Горизонтальна стрічка груп (вкладок)
+        self.groups_row = ft.Row(
+            spacing=8,
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+
+        # Панель створення нової групи (прихована за замовчуванням)
+        self.new_group_input = ft.TextField(
+            hint_text="Назва нової групи (напр. Python, Ідеї, Навчання)...",
+            bgcolor=ft.Colors.WHITE,
+            border_radius=8,
+            height=38,
+            expand=True,
+            content_padding=ft.Padding(left=10, top=4, right=10, bottom=4),
+            on_submit=self._create_group,
+        )
+        self.new_group_bar = ft.Container(
+            visible=False,
+            padding=ft.Padding(left=8, top=4, right=8, bottom=4),
+            bgcolor=ft.Colors.WHITE_60 if hasattr(ft.Colors, "WHITE_60") else ft.Colors.WHITE,
+            border_radius=10,
+            content=ft.Row(
+                spacing=6,
+                controls=[
+                    self.new_group_input,
+                    ft.IconButton(
+                        icon=ft.Icons.CHECK,
+                        icon_color=ft.Colors.GREEN_700,
+                        tooltip="Створити групу",
+                        on_click=self._create_group,
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.CLOSE,
+                        icon_color=ft.Colors.RED_400,
+                        tooltip="Скасувати",
+                        on_click=lambda _: self._toggle_new_group_bar(False),
+                    ),
+                ],
+            ),
+        )
+
+        self.delete_group_btn = ft.IconButton(
+            icon=ft.Icons.FOLDER_DELETE_OUTLINED,
+            icon_size=20,
+            icon_color=ft.Colors.RED_500,
+            tooltip="Видалити поточну групу",
+            on_click=self._delete_current_group,
         )
 
         # Стрічка повідомлень (Telegram-стиль)
@@ -48,29 +98,51 @@ class NotesView(ft.Container):
 
         # Поле вводу тексту (підтримує Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+Z, багаторядковість)
         self.note_input = ft.TextField(
-            hint_text="Напишіть абзац, вставте текст або скріншот",
+            hint_text="Напишіть абзац, вставте текст або скріншот (Ctrl+V)...",
             multiline=True,
             min_lines=1,
             max_lines=5,
             bgcolor=ft.Colors.WHITE,
             border_radius=12,
             expand=True,
-            shift_enter=True,  # Enter відправляє, Shift+Enter робить новий абзац
+            shift_enter=True,
             on_submit=self._send_note,
         )
 
         self.content = ft.Column(
-            spacing=10,
+            spacing=8,
             controls=[
-                # Верхня панель з пошуком
+                # Верхній рядок: заголовок + пошук
                 ft.Row(
                     controls=[
                         ft.Text("Швидкі нотатки", size=20, weight=ft.FontWeight.BOLD),
                         ft.Container(expand=True),
-                        ft.Container(width=350, content=self.search_input),
+                        ft.Container(width=300, content=self.search_input),
                     ]
                 ),
-                ft.Divider(height=4, color=ft.Colors.BLACK_26),
+                # Рядок груп нотаток + кнопки додавання/видалення групи
+                ft.Row(
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=6,
+                    controls=[
+                        self.groups_row,
+                        ft.Button(
+                            content="+ Група",
+                            height=36,
+                            on_click=lambda _: self._toggle_new_group_bar(True),
+                            style=ft.ButtonStyle(
+                                bgcolor="#80FFB7",
+                                color=ft.Colors.BLACK,
+                                shape=ft.RoundedRectangleBorder(radius=8),
+                                padding=ft.Padding.symmetric(horizontal=12, vertical=0),
+                            ),
+                        ),
+                        self.delete_group_btn,
+                    ],
+                ),
+                # Поле створення нової групи (з'являється при натисканні "+ Група")
+                self.new_group_bar,
+                ft.Divider(height=2, color=ft.Colors.BLACK_26),
                 # Стрічка нотаток з можливістю виділяти текст мишкою + Ctrl+C
                 ft.SelectionArea(
                     expand=True,
@@ -91,7 +163,7 @@ class NotesView(ft.Container):
                         ),
                         ft.IconButton(
                             icon=ft.Icons.CONTENT_PASTE,
-                            tooltip="Вставити фото з буфера обміну",
+                            tooltip="Вставити фото з буфера обміну (Ctrl+V)",
                             bgcolor=ft.Colors.WHITE,
                             on_click=lambda _: self.paste_image_from_clipboard(),
                         ),
@@ -108,14 +180,111 @@ class NotesView(ft.Container):
             ],
         )
 
+        self._render_groups(initial=True)
         self._render_feed(initial=True)
 
+    @property
+    def current_group(self) -> dict:
+        return self.data["groups"][self.current_group_idx]
+
+    @property
+    def notes(self) -> list[dict]:
+        return self.current_group["notes"]
+
+    def _safe_update(self):
+        if self.page:
+            self.update()
+
+    def _toggle_new_group_bar(self, show: bool):
+        self.new_group_bar.visible = show
+        if show:
+            self.new_group_input.value = ""
+        self._safe_update()
+
+    def _create_group(self, _=None):
+        name = (self.new_group_input.value or "").strip()
+        if not name:
+            return
+
+        new_group = {
+            "id": int(datetime.now().timestamp() * 1000),
+            "name": name,
+            "notes": [],
+        }
+        self.data["groups"].append(new_group)
+        self.current_group_idx = len(self.data["groups"]) - 1
+        self.storage.save_data(self.data)
+
+        self.new_group_input.value = ""
+        self.new_group_bar.visible = False
+        self.search_input.value = ""
+        self._render_groups()
+        self._render_feed()
+        self._safe_update()
+
+    def _select_group(self, idx: int):
+        if 0 <= idx < len(self.data["groups"]):
+            self.current_group_idx = idx
+            self.search_input.value = ""
+            self._render_groups()
+            self._render_feed()
+            self._safe_update()
+
+    def _delete_current_group(self, _):
+        if len(self.data["groups"]) <= 1:
+            return
+
+        # Видаляємо локальні фото нотаток цієї групи
+        for note in self.current_group.get("notes", []):
+            if note.get("image"):
+                img_path = Path(note["image"])
+                if img_path.exists():
+                    try:
+                        img_path.unlink()
+                    except OSError:
+                        pass
+
+        self.data["groups"].pop(self.current_group_idx)
+        self.current_group_idx = max(0, self.current_group_idx - 1)
+        self.storage.save_data(self.data)
+
+        self._render_groups()
+        self._render_feed()
+        self._safe_update()
+
+    def _render_groups(self, initial: bool = False):
+        self.groups_row.controls.clear()
+
+        for idx, group in enumerate(self.data["groups"]):
+            is_active = idx == self.current_group_idx
+            count = len(group.get("notes", []))
+            label = f"{group['name']} ({count})"
+
+            chip = ft.Container(
+                padding=ft.Padding.symmetric(horizontal=14, vertical=7),
+                bgcolor="#8088FF" if is_active else ft.Colors.WHITE,
+                border_radius=20,
+                ink=True,
+                on_click=lambda _, i=idx: self._select_group(i),
+                content=ft.Text(
+                    label,
+                    size=13,
+                    weight=ft.FontWeight.BOLD if is_active else ft.FontWeight.W_500,
+                    color=ft.Colors.WHITE if is_active else ft.Colors.BLACK_87,
+                ),
+            )
+            self.groups_row.controls.append(chip)
+
+        self.delete_group_btn.disabled = len(self.data["groups"]) <= 1
+
+        if not initial and self.page:
+            self.groups_row.update()
+            self.delete_group_btn.update()
 
     def _open_file_dialog(self, _):
-        # Створюємо приховане вікно tkinter для виклику системного провідника
         root = tk.Tk()
         root.withdraw()
-        root.attributes("-topmost", True)  # Вікно вибору файлу буде поверх програми
+        root.attributes("-topmost", True)
 
         file_path = filedialog.askopenfilename(
             title="Оберіть зображення",
@@ -191,23 +360,18 @@ class NotesView(ft.Container):
             "created_at": datetime.now().strftime("%d.%m.%Y %H:%M"),
         }
         self.notes.append(new_note)
-        self.storage.save_notes(self.notes)
+        self.storage.save_data(self.data)
 
         self.note_input.value = ""
         self._clear_pending_image()
+        self._render_groups()
         self._render_feed()
         if self.page:
             self.note_input.update()
 
     def _copy_note_text(self, text: str):
-        if not text:
-            return
-        root = tk.Tk()
-        root.withdraw()
-        root.clipboard_clear()
-        root.clipboard_append(text)
-        root.update()
-        root.destroy()
+        if self.page and text:
+            self.page.set_clipboard(text)
 
     def _delete_note(self, note_id: int):
         target = next((n for n in self.notes if n["id"] == note_id), None)
@@ -219,14 +383,14 @@ class NotesView(ft.Container):
                 except OSError:
                     pass
 
-        self.notes = [n for n in self.notes if n["id"] != note_id]
-        self.storage.save_notes(self.notes)
+        self.current_group["notes"] = [n for n in self.notes if n["id"] != note_id]
+        self.storage.save_data(self.data)
+        self._render_groups()
         self._render_feed()
 
     def _build_note_bubble(self, note: dict) -> ft.Container:
         card_controls = []
 
-        # Якщо є фото — відображаємо його
         if note.get("image") and Path(note["image"]).exists():
             card_controls.append(
                 ft.Image(
@@ -237,7 +401,6 @@ class NotesView(ft.Container):
                 )
             )
 
-        # Якщо є текст — додаємо абзаци
         if note.get("text"):
             card_controls.append(
                 ft.Text(
@@ -247,7 +410,6 @@ class NotesView(ft.Container):
                 )
             )
 
-        # Нижній рядок картки: час створення та дії
         footer_actions = [
             ft.Text(note.get("created_at", ""), size=11, color=ft.Colors.BLACK_45),
             ft.Container(expand=True),
@@ -295,9 +457,10 @@ class NotesView(ft.Container):
                     padding=30,
                     alignment=ft.Alignment.CENTER,
                     content=ft.Text(
-                        "Тут поки порожньо. Напишіть думку або вставте скріншот",
+                        f"У групі «{self.current_group['name']}» поки порожньо. Напишіть думку або вставте скріншот через Ctrl+V!",
                         color=ft.Colors.BLACK_54,
                         size=15,
+                        text_align=ft.TextAlign.CENTER,
                     ),
                 )
             )
