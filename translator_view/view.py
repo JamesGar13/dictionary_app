@@ -1,6 +1,7 @@
 import asyncio
 import tkinter as tk
 import flet as ft
+import requests
 from deep_translator import GoogleTranslator, MyMemoryTranslator
 from .storage import DictionaryStorage
 
@@ -64,6 +65,7 @@ MYMEMORY_LOCALE_MAP = {
     "sv": "sv-SE",
 }
 
+
 class TranslatorView(ft.Container):
     def __init__(self, width: int = 880, height: int = 600):
         super().__init__(
@@ -75,12 +77,15 @@ class TranslatorView(ft.Container):
         )
         self.storage = DictionaryStorage(file_path="data/translations.json")
         self._translate_task: asyncio.Task | None = None
-        self._cache: dict[tuple[str, str, str], tuple[str, str]] = {}
+        # Кеш зберігає: (primary_translation, full_display_text, provider)
+        self._cache: dict[tuple[str, str, str], tuple[str, str, str]] = {}
         self._cooldown_until: float = 0.0
+        self._last_primary_translation: str = ""
 
         self.source_lang_dd = ft.Dropdown(
             value="en",
             width=185,
+            menu_height=320,
             bgcolor=ft.Colors.WHITE,
             border_radius=8,
             options=[ft.dropdown.Option(key=code, text=name) for name, code in LANGUAGES],
@@ -90,6 +95,7 @@ class TranslatorView(ft.Container):
         self.target_lang_dd = ft.Dropdown(
             value="uk",
             width=185,
+            menu_height=320,
             bgcolor=ft.Colors.WHITE,
             border_radius=8,
             options=[ft.dropdown.Option(key=code, text=name) for name, code in TARGET_LANGUAGES],
@@ -115,7 +121,7 @@ class TranslatorView(ft.Container):
         )
 
         self.translation_output = ft.TextField(
-            hint_text="Тут з'явиться переклад...",
+            hint_text="Тут з'явиться переклад та варіанти...",
             multiline=True,
             min_lines=5,
             max_lines=6,
@@ -277,28 +283,139 @@ class TranslatorView(ft.Container):
             )
         )
 
-    def _translate_sync(self, text: str, src: str, dst: str) -> tuple[str, str]:
-        """Повертає (переклад, назва_сервісу)."""
+    def _fetch_google_multi_translations(self, text: str, src: str, dst: str) -> tuple[str, str]:
+        """
+        Отримує основний переклад та словникові варіанти з Google Translate.
+        Повертає (основний_переклад, відформатований_текст_з_варіантами).
+        """
+        url = "https://translate.googleapis.com/translate_a/single"
+        params = [
+            ("client", "gtx"),
+            ("sl", src),
+            ("tl", dst),
+            ("dt", "t"),   # основний переклад
+            ("dt", "bd"),  # словникові варіанти за частинами мови
+            ("q", text),
+        ]
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+        }
+        resp = requests.get(url, params=params, headers=headers, timeout=6)
+        if resp.status_code in (429, 503):
+            raise RuntimeError(f"Too many requests ({resp.status_code})")
+        resp.raise_for_status()
+
+        data = resp.json()
+
+        # 1. Збираємо основний переклад
+        primary_parts = []
+        if isinstance(data, list) and len(data) > 0 and isinstance(data[0], list):
+            for chunk in data[0]:
+                if isinstance(chunk, list) and chunk and chunk[0]:
+                    primary_parts.append(str(chunk[0]))
+        primary = "".join(primary_parts).strip()
+
+        if not primary:
+            raise RuntimeError("Порожня відповідь від Google")
+
+        # 2. Збираємо альтернативні варіанти зі словника (якщо вони є)
+        dict_lines: list[str] = []
+        seen_variants = {primary.lower()}
+
+        if isinstance(data, list) and len(data) > 1 and isinstance(data[1], list):
+            for pos_block in data[1]:
+                # pos_block[0] — частина мови (noun, verb...), pos_block[1] — список слів
+                if not isinstance(pos_block, list) or len(pos_block) < 2:
+                    continue
+                pos_name = str(pos_block[0] or "").strip()
+                raw_terms = pos_block[1] if isinstance(pos_block[1], list) else []
+
+                clean_terms = []
+                for term in raw_terms:
+                    t_str = str(term).strip()
+                    if t_str and t_str.lower() not in seen_variants:
+                        seen_variants.add(t_str.lower())
+                        clean_terms.append(t_str)
+
+                if clean_terms:
+                    joined = ", ".join(clean_terms[:6])
+                    if pos_name:
+                        dict_lines.append(f"• {pos_name}: {joined}")
+                    else:
+                        dict_lines.append(f"• {joined}")
+
+        if dict_lines:
+            display_text = f"{primary}\n\nІнші варіанти:\n" + "\n".join(dict_lines)
+        else:
+            display_text = primary
+
+        return primary, display_text
+
+    def _fetch_mymemory_multi(self, text: str, src: str, dst: str) -> tuple[str, str]:
+        """Запасний перекладач із витягуванням кількох збігів із MyMemory API."""
+        mm_src = MYMEMORY_LOCALE_MAP.get(src, src)
+        mm_dst = MYMEMORY_LOCALE_MAP.get(dst, dst)
+
+        resp = requests.get(
+            "https://api.mymemory.translated.net/get",
+            params={"q": text, "langpair": f"{mm_src}|{mm_dst}"},
+            timeout=6,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+
+        primary = (payload.get("responseData", {}).get("translatedText") or "").strip()
+        matches = payload.get("matches") or []
+
+        variants: list[str] = []
+        seen = {primary.lower()} if primary else set()
+        for m in matches:
+            cand = (m.get("translation") or "").strip()
+            if cand and cand.lower() not in seen and len(cand) <= 60:
+                seen.add(cand.lower())
+                variants.append(cand)
+
+        if not primary and variants:
+            primary = variants.pop(0)
+
+        if not primary:
+            fallback_res = MyMemoryTranslator(source=mm_src, target=mm_dst).translate(text)
+            return fallback_res, fallback_res
+
+        if variants and len(text.split()) <= 3:
+            display_text = f"{primary}\n\nІнші варіанти:\n• " + ", ".join(variants[:6])
+        else:
+            display_text = primary
+
+        return primary, display_text
+
+    def _translate_sync(self, text: str, src: str, dst: str) -> tuple[str, str, str]:
+        """Повертає (основний_переклад, текст_з_варіантами, назва_сервісу)."""
         try:
-            res = GoogleTranslator(source=src, target=dst).translate(text)
-            if res:
-                return res, "Google"
+            primary, display_text = self._fetch_google_multi_translations(text, src, dst)
+            return primary, display_text, "Google"
         except Exception as ex:
             err_msg = str(ex)
+            # Якщо Google обмежив запити — пробуємо MyMemory (для явної мови джерела)
             if self._is_rate_limit_error(err_msg) and src != "auto":
-                mm_src = MYMEMORY_LOCALE_MAP.get(src, src)
-                mm_dst = MYMEMORY_LOCALE_MAP.get(dst, dst)
-                fallback_res = MyMemoryTranslator(source=mm_src, target=mm_dst).translate(text)
-                if fallback_res:
-                    return fallback_res, "MyMemory"
+                try:
+                    primary, display_text = self._fetch_mymemory_multi(text, src, dst)
+                    if primary:
+                        return primary, display_text, "MyMemory"
+                except Exception:
+                    pass
+            # Останній резерв через deep_translator
+            if not self._is_rate_limit_error(err_msg):
+                res = GoogleTranslator(source=src, target=dst).translate(text)
+                if res:
+                    return res, res, "Google"
             raise
-
-        raise RuntimeError("Порожня відповідь перекладача.")
 
     def _on_lang_or_text_changed(self, _=None):
         text = (self.source_input.value or "").strip()
         if not text:
             self.translation_output.value = ""
+            self._last_primary_translation = ""
             self.status_text.value = "Готово до перекладу"
             self._safe_update()
             return
@@ -340,8 +457,9 @@ class TranslatorView(ft.Container):
         cache_key = (text, src, dst)
 
         if cache_key in self._cache:
-            cached_text, provider = self._cache[cache_key]
-            self.translation_output.value = cached_text
+            primary, display_text, provider = self._cache[cache_key]
+            self._last_primary_translation = primary
+            self.translation_output.value = display_text
             self.status_text.value = f"З кешу [{provider}] ({src.upper()} → {dst.upper()})"
             self._safe_update()
             return
@@ -350,9 +468,12 @@ class TranslatorView(ft.Container):
         self._safe_update()
 
         try:
-            result, provider = await asyncio.to_thread(self._translate_sync, text, src, dst)
-            self.translation_output.value = result
-            self._cache[cache_key] = (result, provider)
+            primary, display_text, provider = await asyncio.to_thread(
+                self._translate_sync, text, src, dst
+            )
+            self._last_primary_translation = primary
+            self.translation_output.value = display_text
+            self._cache[cache_key] = (primary, display_text, provider)
             self.status_text.value = f"Перекладено через {provider} ({src.upper()} → {dst.upper()})"
         except Exception as ex:
             err_msg = str(ex)
@@ -367,17 +488,23 @@ class TranslatorView(ft.Container):
         src = self.source_lang_dd.value
         dst = self.target_lang_dd.value
         if src == "auto":
-            self.status_text.value = "Неможливо поставити «Автовизначення» мовою перекладу"
+            self.status_text.value = "Неможливо поставити «Auto-detect» мовою перекладу"
             self._safe_update()
             return
 
         self.source_lang_dd.value = dst
         self.target_lang_dd.value = src
 
-        current_trans = (self.translation_output.value or "").strip()
-        if current_trans:
-            self.source_input.value = current_trans
+        # Підставляємо у поле вводу саме основний переклад (без блоку "Інші варіанти")
+        next_source = self._last_primary_translation or (
+            (self.translation_output.value or "").splitlines()[0]
+            if (self.translation_output.value or "").strip()
+            else ""
+        )
+        if next_source:
+            self.source_input.value = next_source
             self.translation_output.value = ""
+            self._last_primary_translation = ""
 
         self._safe_update()
         self._on_lang_or_text_changed()
@@ -385,6 +512,7 @@ class TranslatorView(ft.Container):
     def _clear_text(self, _):
         self.source_input.value = ""
         self.translation_output.value = ""
+        self._last_primary_translation = ""
         self.status_text.value = "Очищено"
         self._safe_update()
 
@@ -403,11 +531,34 @@ class TranslatorView(ft.Container):
 
     def _save_current_word(self, _):
         src = (self.source_input.value or "").strip()
-        dst = (self.translation_output.value or "").strip()
+        raw_output = (self.translation_output.value or "").strip()
+        if not src or not raw_output:
+            self.status_text.value = "Немає тексту для збереження."
+            self._safe_update()
+            return
+
+        # Формуємо компактний рядок перекладів для data/translations.json
+        lines = [line.strip() for line in raw_output.splitlines() if line.strip()]
+        primary = self._last_primary_translation or lines[0]
+
+        extra_terms: list[str] = []
+        for line in lines[1:]:
+            if line.startswith("•"):
+                # Витягуємо слова після двокрапки (якщо вказана частина мови)
+                part = line.lstrip("•").strip()
+                if ":" in part:
+                    part = part.split(":", 1)[1].strip()
+                extra_terms.extend(w.strip() for w in part.split(",") if w.strip())
+
+        if extra_terms:
+            combined = f"{primary} ({', '.join(extra_terms[:4])})"
+        else:
+            combined = primary
+
         src_lang = self.source_lang_dd.value or "auto"
         dst_lang = self.target_lang_dd.value or "uk"
 
-        ok, msg = self.storage.add_word(src, dst, src_lang, dst_lang)
+        ok, msg = self.storage.add_word(src, combined, src_lang, dst_lang)
         self.status_text.value = msg
         if ok:
             self._render_saved_words()

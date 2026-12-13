@@ -1,5 +1,13 @@
 [
     {
+        "id": 1797179471315,
+        "source": "привіт",
+        "translation": "Greetings (greeting, regards, respects, ave)",
+        "source_lang": "uk",
+        "target_lang": "en",
+        "created_at": "2026-12-13 18:31"
+    },
+    {
         "id": 1796640609767,
         "source": "Я хочу купити хурму.",
         "translation": "Chci si koupit kaki.",
