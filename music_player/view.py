@@ -1,11 +1,26 @@
 import asyncio
+import random
 import flet as ft
 import pygame
 from .service import YTMusicService
 
+DEFAULT_RANDOM_QUERIES = [
+    "christmas lofi instrumental",
+    "cozy study lofi beats",
+    "chill ambient piano focus",
+    "warm acoustic guitar instrumental",
+    "night synthwave chill",
+]
+
 
 class LofiPlayerPanel(ft.Container):
-    def __init__(self, width: int = 240, height: int = 600, bgcolor: str = "#80C8FF"):
+    def __init__(
+        self,
+        width: int = 240,
+        height: int = 600,
+        bgcolor: str = "#80C8FF",
+        google_auth=None,
+    ):
         super().__init__(
             width=width,
             height=height,
@@ -13,6 +28,7 @@ class LofiPlayerPanel(ft.Container):
             padding=12,
             border_radius=12,
         )
+        self.service = YTMusicService(google_auth=google_auth)
         self.service = YTMusicService()
         self.playlist: list[dict] = []
         self.current_idx: int = -1
@@ -20,7 +36,6 @@ class LofiPlayerPanel(ft.Container):
         self.volume: int = 50
         self._watcher_started: bool = False
 
-        # Бейдж статусу підключення
         badge_text = "YT MUSIC • PRO" if self.service.is_authenticated else "YT MUSIC"
         self.status_badge = ft.Container(
             padding=ft.Padding.symmetric(horizontal=10, vertical=3),
@@ -36,20 +51,42 @@ class LofiPlayerPanel(ft.Container):
 
         # Пошук по YouTube Music
         self.search_input = ft.TextField(
-            hint_text="Пошук у YT Music...",
+            hint_text="Пошук треку або виконавця...",
             bgcolor=ft.Colors.WHITE,
             border=ft.OutlineInputBorder(border_radius=10),
-            height=38,
+            height=36,
             text_size=12,
             content_padding=ft.Padding(left=10, top=4, right=10, bottom=4),
             on_submit=self._on_search_submit,
         )
 
-        # Обкладинка активного треку
+        # Побажання для випадкового запуску (як кнопка міксу/настрою в YouTube Music)
+        self.preference_input = ft.TextField(
+            hint_text="Побажання (напр. lofi, джаз, фокус)...",
+            bgcolor=ft.Colors.WHITE,
+            border=ft.OutlineInputBorder(border_radius=10),
+            height=36,
+            text_size=11,
+            content_padding=ft.Padding(left=10, top=4, right=10, bottom=4),
+            on_submit=self._on_random_by_preference,
+        )
+
+        self.random_vibe_btn = ft.Button(
+            content="Випадково за побажаннями",
+            height=34,
+            on_click=self._on_random_by_preference,
+            style=ft.ButtonStyle(
+                bgcolor="#8088FF",
+                color=ft.Colors.WHITE,
+                shape=ft.RoundedRectangleBorder(radius=8),
+                padding=ft.Padding.symmetric(horizontal=10, vertical=0),
+            ),
+        )
+
         self.cover_image = ft.Image(
             src="https://www.gstatic.com/youtube/media/ytm/images/sbg/icons/ytm_icon_144.png",
-            width=48,
-            height=48,
+            width=46,
+            height=46,
             fit=ft.BoxFit.COVER,
             border_radius=8,
         )
@@ -58,15 +95,26 @@ class LofiPlayerPanel(ft.Container):
             "Введи запит для пошуку",
             size=12,
             weight=ft.FontWeight.BOLD,
+            text_align=ft.TextAlign.CENTER,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
         self.artist_title = ft.Text(
-            "",
+            "напр. christmas lofi",
             size=10,
             color=ft.Colors.BLACK_54,
-            max_lines=1,
+            text_align=ft.TextAlign.CENTER,
+            max_lines=2,
             overflow=ft.TextOverflow.ELLIPSIS,
+        )
+
+        self.liked_btn = ft.IconButton(
+            icon=ft.Icons.FAVORITE_ROUNDED,
+            icon_size=18,
+            bgcolor=ft.Colors.WHITE,
+            icon_color=ft.Colors.RED_500 if self.service.is_authenticated else ft.Colors.GREY_400,
+            tooltip="Улюблені треки з акаунта",
+            on_click=self._load_liked_songs,
         )
 
         self.play_btn = ft.IconButton(
@@ -87,16 +135,6 @@ class LofiPlayerPanel(ft.Container):
             on_click=self._next_track,
         )
 
-        self.liked_btn = ft.IconButton(
-            icon=ft.Icons.FAVORITE_ROUNDED,
-            icon_size=18,
-            bgcolor=ft.Colors.WHITE,
-            icon_color=ft.Colors.RED_500 if self.service.is_authenticated else ft.Colors.GREY_400,
-            tooltip="Мої вподобані треки",
-            on_click=self._load_liked_songs,
-        )
-
-        # Прокручуваний список пісень для вибору
         self.tracks_list = ft.ListView(
             expand=True,
             spacing=4,
@@ -113,7 +151,7 @@ class LofiPlayerPanel(ft.Container):
 
         self.content = ft.Column(
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=8,
+            spacing=6,
             controls=[
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -123,7 +161,8 @@ class LofiPlayerPanel(ft.Container):
                     ],
                 ),
                 self.search_input,
-                # Блок поточного треку з обкладинкою + кнопки керування
+                self.preference_input,
+                self.random_vibe_btn,
                 ft.Container(
                     width=216,
                     bgcolor=ft.Colors.WHITE,
@@ -133,9 +172,22 @@ class LofiPlayerPanel(ft.Container):
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=4,
                         controls=[
-                            self.cover_image,
-                            self.track_title,
-                            self.artist_title,
+                            ft.Row(
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    self.cover_image,
+                                    ft.Column(
+                                        expand=True,
+                                        spacing=2,
+                                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                        controls=[
+                                            self.track_title,
+                                            self.artist_title,
+                                        ],
+                                    ),
+                                ],
+                            ),
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.CENTER,
                                 spacing=6,
@@ -144,7 +196,6 @@ class LofiPlayerPanel(ft.Container):
                         ],
                     ),
                 ),
-                # Список треків на вибір
                 ft.Container(
                     expand=True,
                     width=216,
@@ -152,7 +203,6 @@ class LofiPlayerPanel(ft.Container):
                     border_radius=10,
                     content=self.tracks_list,
                 ),
-                # Регулятор гучності знизу
                 ft.Column(
                     spacing=0,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -171,16 +221,15 @@ class LofiPlayerPanel(ft.Container):
             self.update()
 
     def _render_playlist(self, initial: bool = False):
-        """Оновлює візуальний список пісень із мініатюрами обкладинок."""
         self.tracks_list.controls.clear()
 
         if not self.playlist:
             self.tracks_list.controls.append(
                 ft.Container(
-                    padding=15,
+                    padding=12,
                     alignment=ft.Alignment.CENTER,
                     content=ft.Text(
-                        "Тут з'явиться список пісень ❤️",
+                        "Пошук, ❤️ Улюблені або випадковий мікс за побажаннями",
                         size=11,
                         color=ft.Colors.BLACK_54,
                         text_align=ft.TextAlign.CENTER,
@@ -191,8 +240,6 @@ class LofiPlayerPanel(ft.Container):
             for idx, track in enumerate(self.playlist):
                 is_active = idx == self.current_idx
                 thumb_url = track.get("thumbnail")
-
-                # Якщо є URL картинки — показуємо мініатюру 30x30, інакше стандартну іконку
                 if thumb_url:
                     track_icon = ft.Image(
                         src=thumb_url,
@@ -253,7 +300,6 @@ class LofiPlayerPanel(ft.Container):
             self._safe_update()
 
     def _select_track(self, index: int):
-        """Запускає вибрану користувачем пісню зі списку."""
         if self.page is None or not (0 <= index < len(self.playlist)):
             return
         self.current_idx = index
@@ -270,7 +316,7 @@ class LofiPlayerPanel(ft.Container):
         self.page.run_task(self._fetch_search, query)
 
     async def _fetch_search(self, query: str):
-        tracks = await asyncio.to_thread(self.service.search_tracks, query, 15)
+        tracks = await asyncio.to_thread(self.service.search_tracks, query, 15, False)
         if not tracks:
             self.track_title.value = "Нічого не знайдено"
             self.artist_title.value = ""
@@ -282,22 +328,42 @@ class LofiPlayerPanel(ft.Container):
         self._render_playlist()
         await self._start_current_track()
 
-    def _load_liked_songs(self, _):
-        if not self.service.is_authenticated:
-            self.track_title.value = "Акаунт не підключено"
-            self.artist_title.value = "Додай data/yt_browser.json"
+    def _on_random_by_preference(self, _=None):
+        if self.page is None:
+            return
+        pref = (self.preference_input.value or "").strip()
+        query = pref if pref else random.choice(DEFAULT_RANDOM_QUERIES)
+        self.track_title.value = "Підбираю випадково..."
+        self.artist_title.value = query
+        self._safe_update()
+        self.page.run_task(self._fetch_random_preference, query)
+
+    async def _fetch_random_preference(self, query: str):
+        tracks = await asyncio.to_thread(self.service.search_tracks, query, 20, True)
+        if not tracks:
+            self.track_title.value = "Нічого не знайдено"
+            self.artist_title.value = query
             self._safe_update()
             return
 
-        if self.page is not None:
-            self.track_title.value = "Завантаження медіатеки..."
-            self._safe_update()
-            self.page.run_task(self._fetch_liked)
+        self.playlist = tracks
+        self.current_idx = 0
+        self._render_playlist()
+        await self._start_current_track()
+
+    def _load_liked_songs(self, _):
+        if self.page is None:
+            return
+        self.track_title.value = "Завантаження улюблених..."
+        self.artist_title.value = ""
+        self._safe_update()
+        self.page.run_task(self._fetch_liked)
 
     async def _fetch_liked(self):
-        tracks = await asyncio.to_thread(self.service.get_my_liked_tracks, 30)
+        tracks, err = await asyncio.to_thread(self.service.get_my_liked_tracks, 40, False)
         if not tracks:
-            self.track_title.value = "Не вдалося завантажити"
+            self.track_title.value = "Улюблені недоступні"
+            self.artist_title.value = err or "Перевір data/yt_browser.json"
             self._safe_update()
             return
 
@@ -310,7 +376,6 @@ class LofiPlayerPanel(ft.Container):
         if not self.playlist or self.current_idx < 0:
             return
 
-        # Спочатку отримуємо track, і вже потім беремо з нього thumbnail
         track = self.playlist[self.current_idx]
         if track.get("thumbnail"):
             self.cover_image.src = track["thumbnail"]

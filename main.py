@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 import threading
@@ -6,6 +7,7 @@ from PIL import Image, ImageDraw
 import pystray
 import subprocess
 
+from google_auth.service import GoogleAccountService
 from home_view.view import HomeView
 from desk_table.view import DeskTableView
 from pomodoro_timer.view import PomodoroTimerView
@@ -97,8 +99,151 @@ def _stop_all_audio(right_panel: LofiPlayerPanel | None = None):
         pass
 
 
+class GoogleAccountBadge(ft.Container):
+    def __init__(self, auth_service: GoogleAccountService, on_auth_changed=None):
+        super().__init__(
+            padding=8,
+            bgcolor=PALETTE["content"],
+            border_radius=10,
+            width=170,
+        )
+        self.auth_service = auth_service
+        self.on_auth_changed = on_auth_changed
+        self.status_hint = ft.Text(
+            "",
+            size=9,
+            color=ft.Colors.RED_600,
+            visible=False,
+            max_lines=2,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._render()
+
+    def _render(self):
+        if self.auth_service.is_logged_in:
+            profile = self.auth_service.profile
+            name = profile.get("name") or profile.get("email") or "Google Акаунт"
+            email = profile.get("email", "")
+            picture_url = profile.get("picture")
+
+            avatar = (
+                ft.Image(
+                    src=picture_url,
+                    width=28,
+                    height=28,
+                    fit=ft.BoxFit.COVER,
+                    border_radius=14,
+                )
+                if picture_url
+                else ft.Icon(ft.Icons.ACCOUNT_CIRCLE_ROUNDED, size=28, color="#4285F4")
+            )
+
+            self.content = ft.Column(
+                spacing=6,
+                controls=[
+                    ft.Row(
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            avatar,
+                            ft.Column(
+                                expand=True,
+                                spacing=0,
+                                controls=[
+                                    ft.Text(
+                                        name,
+                                        size=11,
+                                        weight=ft.FontWeight.BOLD,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    ft.Text(
+                                        email,
+                                        size=9,
+                                        color=ft.Colors.BLACK_54,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Button(
+                        content="Вийти",
+                        height=28,
+                        width=154,
+                        on_click=self._handle_logout,
+                        style=ft.ButtonStyle(
+                            bgcolor="#FFCDD2",
+                            color=ft.Colors.BLACK,
+                            shape=ft.RoundedRectangleBorder(radius=8),
+                        ),
+                    ),
+                ],
+            )
+        else:
+            self.content = ft.Column(
+                spacing=4,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Button(
+                        content="Увійти в Google",
+                        icon=ft.Icons.LOGIN_ROUNDED,
+                        height=40,
+                        width=154,
+                        on_click=self._handle_login,
+                        style=ft.ButtonStyle(
+                            bgcolor=PALETTE["accent"],
+                            color=ft.Colors.BLACK,
+                            shape=ft.RoundedRectangleBorder(radius=8),
+                        ),
+                    ),
+                    self.status_hint,
+                ],
+            )
+
+    def _handle_login(self, _):
+        if self.page is None:
+            return
+        self.status_hint.value = "Очікуємо вхід у браузері..."
+        self.status_hint.color = ft.Colors.BLACK_54
+        self.status_hint.visible = True
+        self.update()
+        self.page.run_task(self._login_async)
+
+    async def _login_async(self):
+        ok, msg = await asyncio.to_thread(self.auth_service.sign_in)
+        if not ok:
+            self.status_hint.value = msg
+            self.status_hint.color = ft.Colors.RED_600
+            self.status_hint.visible = True
+        else:
+            self.status_hint.visible = False
+
+        self._render()
+        if self.page is not None:
+            self.update()
+        if ok and self.on_auth_changed:
+            self.on_auth_changed()
+
+    def _handle_logout(self, _):
+        self.auth_service.sign_out()
+        self.status_hint.visible = False
+        self._render()
+        if self.page is not None:
+            self.update()
+        if self.on_auth_changed:
+            self.on_auth_changed()
+
+
 class LeftContainer(ft.Container):
-    def __init__(self, on_select=None, width: int = 200, height: int = 600):
+    def __init__(
+        self,
+        on_select=None,
+        account_badge: ft.Control | None = None,
+        width: int = 200,
+        height: int = 600,
+    ):
         super().__init__(
             width=width,
             height=height,
@@ -110,7 +255,6 @@ class LeftContainer(ft.Container):
         self.active_key = "home"
         self.buttons_map: dict[str, ft.Button] = {}
 
-        # Відсортовані розділи за логікою використання
         menu_items = [
             ("Home", "home", ft.Icons.HOME_ROUNDED),
             ("Tasks", "tasks", ft.Icons.CHECK_CIRCLE_OUTLINE_ROUNDED),
@@ -126,30 +270,36 @@ class LeftContainer(ft.Container):
         for label, key, icon in menu_items:
             self.buttons_map[key] = self._create_button(label, key, icon)
 
-        # Прокручуваний список кнопок (слайдер вниз/вгору для нових розділів)
         self.menu_list = ft.Column(
-            spacing=10,
+            spacing=8,
             expand=True,
             scroll=ft.ScrollMode.AUTO,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             controls=list(self.buttons_map.values()),
         )
 
+        controls: list[ft.Control] = [
+            ft.Text("MENU", size=20, weight=ft.FontWeight.BOLD),
+            ft.Divider(height=6, color=ft.Colors.BLACK_26),
+            self.menu_list,
+        ]
+        if account_badge is not None:
+            controls.extend([
+                ft.Divider(height=6, color=ft.Colors.BLACK_26),
+                account_badge,
+            ])
+
         self.content = ft.Column(
-            spacing=10,
+            spacing=8,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Text("MENU", size=20, weight=ft.FontWeight.BOLD),
-                ft.Divider(height=8, color=ft.Colors.BLACK_26),
-                self.menu_list,
-            ],
+            controls=controls,
         )
 
     def _create_button(self, text: str, section_key: str, icon) -> ft.Button:
         is_active = section_key == self.active_key
         return ft.Button(
             width=162,
-            height=44,
+            height=40,
             on_click=lambda _, k=section_key: self._handle_click(k),
             content=ft.Row(
                 spacing=10,
@@ -166,7 +316,7 @@ class LeftContainer(ft.Container):
                 ],
             ),
             style=ft.ButtonStyle(
-                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                padding=ft.Padding.symmetric(horizontal=14, vertical=6),
                 shape=ft.RoundedRectangleBorder(radius=10),
                 bgcolor=PALETTE["accent"] if is_active else PALETTE["content"],
                 color=ft.Colors.BLACK,
@@ -185,13 +335,12 @@ class LeftContainer(ft.Container):
         for key, btn in self.buttons_map.items():
             is_active = key == section_key
             btn.style = ft.ButtonStyle(
-                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                padding=ft.Padding.symmetric(horizontal=14, vertical=6),
                 shape=ft.RoundedRectangleBorder(radius=10),
                 bgcolor=PALETTE["accent"] if is_active else PALETTE["content"],
                 color=ft.Colors.BLACK,
                 overlay_color=PALETTE["accent"],
             )
-            # Оновлюємо жирність тексту всередині Row
             if isinstance(btn.content, ft.Row) and len(btn.content.controls) > 1:
                 label_ctrl = btn.content.controls[1]
                 if isinstance(label_ctrl, ft.Text):
@@ -220,8 +369,33 @@ def main(page: ft.Page):
 
     tray_icon_holder: dict[str, pystray.Icon | None] = {"icon": None}
 
-    # 1. Плеєр справа
-    right_panel = LofiPlayerPanel(width=240, height=600, bgcolor=PALETTE["sidebar"])
+    # Спільний сервіс Google-акаунта для всіх модулів додатку
+    google_auth = GoogleAccountService()
+
+    # 1. Плеєр справа (передаємо google_auth для доступу до улюблених треків)
+    right_panel = LofiPlayerPanel(
+        width=240,
+        height=600,
+        bgcolor=PALETTE["sidebar"],
+        google_auth=google_auth,
+    )
+
+    def _on_google_auth_changed():
+        is_auth = right_panel.service.is_authenticated
+        right_panel.liked_btn.icon_color = (
+            ft.Colors.RED_500 if is_auth else ft.Colors.GREY_400
+        )
+        if isinstance(right_panel.status_badge.content, ft.Text):
+            right_panel.status_badge.content.value = (
+                "YT MUSIC • PRO" if is_auth else "YT MUSIC"
+            )
+        if right_panel.page is not None:
+            right_panel.update()
+
+    account_badge = GoogleAccountBadge(
+        auth_service=google_auth,
+        on_auth_changed=_on_google_auth_changed,
+    )
 
     # 2. Розділи центральної області
     desk_view = DeskTableView(width=880, height=600)
@@ -272,7 +446,10 @@ def main(page: ft.Page):
         main_content.update()
 
     home_view = HomeView(on_navigate=handle_menu_click, width=880, height=600)
-    left_menu = LeftContainer(on_select=handle_menu_click)
+    left_menu = LeftContainer(
+        on_select=handle_menu_click,
+        account_badge=account_badge,
+    )
 
     main_content = ft.Container(
         width=880,

@@ -7,6 +7,8 @@ __pycache__/
 
 # Локальні дані, медіа та секрети
 data/yt_browser.json
+data/google_client_secret.json
+data/google_auth.json
 data/secrets.json
 data/ai_media/
 data/notes_media/

@@ -1,5 +1,21 @@
 [
     {
+        "id": 1797253623534,
+        "source": "прошу вибачення",
+        "translation": "omlouvám se",
+        "source_lang": "uk",
+        "target_lang": "cs",
+        "created_at": "2026-12-14 14:07"
+    },
+    {
+        "id": 1797253615215,
+        "source": "вибачте",
+        "translation": "promiň",
+        "source_lang": "uk",
+        "target_lang": "cs",
+        "created_at": "2026-12-14 14:06"
+    },
+    {
         "id": 1797179471315,
         "source": "привіт",
         "translation": "Greetings (greeting, regards, respects, ave)",

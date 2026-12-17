@@ -4,6 +4,114 @@
             "id": 1,
             "name": "Загальні",
             "notes": []
+        },
+        {
+            "id": 1797265979068,
+            "name": "Вивчення чеської",
+            "notes": [
+                {
+                    "id": 1797266003128,
+                    "text": "~~ Займенники ~~",
+                    "image": "data\\notes_media\\clip_20261214_173312_416330.png",
+                    "created_at": "14.12.2026 17:33"
+                },
+                {
+                    "id": 1797266292700,
+                    "text": "~~ Підказки ~~",
+                    "image": "data\\notes_media\\clip_20261214_173759_077854.png",
+                    "created_at": "14.12.2026 17:38"
+                },
+                {
+                    "id": 1797267559583,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_175913_172891.png",
+                    "created_at": "14.12.2026 17:59"
+                },
+                {
+                    "id": 1797267603552,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180002_603798.png",
+                    "created_at": "14.12.2026 18:00"
+                },
+                {
+                    "id": 1797267618566,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180017_678735.png",
+                    "created_at": "14.12.2026 18:00"
+                },
+                {
+                    "id": 1797267644401,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180043_940679.png",
+                    "created_at": "14.12.2026 18:00"
+                },
+                {
+                    "id": 1797267672696,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180111_748728.png",
+                    "created_at": "14.12.2026 18:01"
+                },
+                {
+                    "id": 1797267690648,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180129_812351.png",
+                    "created_at": "14.12.2026 18:01"
+                },
+                {
+                    "id": 1797268018721,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180656_221708.png",
+                    "created_at": "14.12.2026 18:06"
+                },
+                {
+                    "id": 1797268115389,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_180834_377067.png",
+                    "created_at": "14.12.2026 18:08"
+                },
+                {
+                    "id": 1797270577117,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_184936_316033.png",
+                    "created_at": "14.12.2026 18:49"
+                },
+                {
+                    "id": 1797271310822,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_190150_414793.png",
+                    "created_at": "14.12.2026 19:01"
+                },
+                {
+                    "id": 1797271497090,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_190456_338311.png",
+                    "created_at": "14.12.2026 19:04"
+                },
+                {
+                    "id": 1797271533718,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_190532_978578.png",
+                    "created_at": "14.12.2026 19:05"
+                },
+                {
+                    "id": 1797273492051,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_193811_392419.png",
+                    "created_at": "14.12.2026 19:38"
+                },
+                {
+                    "id": 1797273921068,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261214_194520_321558.png",
+                    "created_at": "14.12.2026 19:45"
+                },
+                {
+                    "id": 1797349573761,
+                    "text": "",
+                    "image": "data\\notes_media\\clip_20261215_164612_821499.png",
+                    "created_at": "15.12.2026 16:46"
+                }
+            ]
         }
     ]
 }
