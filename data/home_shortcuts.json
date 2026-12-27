@@ -16,5 +16,11 @@
         "title": "Чеські Казки",
         "target": "https://www.movapp.cz/uk/kids/stories",
         "color": "#80FFB7"
+    },
+    {
+        "id": 1797949236420,
+        "title": "Duolingo",
+        "target": "https://www.duolingo.com/learn",
+        "color": "#FF80C8"
     }
 ]

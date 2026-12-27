@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import filedialog
 import flet as ft
 from .storage import NotesStorage
+from .exporter import ReferenceExporter
 
 
 class NotesView(ft.Container):
@@ -113,12 +114,47 @@ class NotesView(ft.Container):
             spacing=8,
             controls=[
                 # Верхній рядок: заголовок + пошук
+                # Верхній рядок: заголовок + кнопки експорту + пошук
                 ft.Row(
+                    spacing=8,
                     controls=[
                         ft.Text("Швидкі нотатки", size=20, weight=ft.FontWeight.BOLD),
+                        ft.Button(
+                            content="DOCX",
+                            icon=ft.Icons.DESCRIPTION_OUTLINED,
+                            height=36,
+                            tooltip="Зберегти поточну групу у Word (.docx)",
+                            on_click=lambda _: self._export_notes("docx", full_handbook=False),
+                            style=ft.ButtonStyle(
+                                bgcolor=ft.Colors.WHITE,
+                                color="#2B3A67",
+                                shape=ft.RoundedRectangleBorder(radius=8),
+                                padding=ft.Padding.symmetric(horizontal=10, vertical=0),
+                            ),
+                        ),
+                        ft.Button(
+                            content="PDF",
+                            icon=ft.Icons.PICTURE_AS_PDF_OUTLINED,
+                            height=36,
+                            tooltip="Зберегти поточну групу у PDF (.pdf)",
+                            on_click=lambda _: self._export_notes("pdf", full_handbook=False),
+                            style=ft.ButtonStyle(
+                                bgcolor=ft.Colors.WHITE,
+                                color="#C62828",
+                                shape=ft.RoundedRectangleBorder(radius=8),
+                                padding=ft.Padding.symmetric(horizontal=10, vertical=0),
+                            ),
+                        ),
+                        ft.IconButton(
+                            icon=ft.Icons.ARCHIVE_OUTLINED,
+                            tooltip="Експортувати ВЕСЬ довідник (усі групи + задачі + словник) у DOCX",
+                            bgcolor=ft.Colors.WHITE,
+                            icon_color="#5B63D3",
+                            on_click=lambda _: self._export_notes("docx", full_handbook=True),
+                        ),
                         ft.Container(expand=True),
-                        ft.Container(width=300, content=self.search_input),
-                    ]
+                        ft.Container(width=250, content=self.search_input),
+                    ],
                 ),
                 # Рядок груп нотаток + кнопки додавання/видалення групи
                 ft.Row(
@@ -281,6 +317,72 @@ class NotesView(ft.Container):
             self.groups_row.update()
             self.delete_group_btn.update()
 
+    def _export_notes(self, fmt: str, full_handbook: bool = False):
+        group_name = self.current_group.get("name", "notes").replace(" ", "_")
+        default_name = (
+            f"Full_Handbook_{datetime.now().strftime('%Y-%m-%d')}"
+            if full_handbook
+            else f"Notes_{group_name}_{datetime.now().strftime('%Y-%m-%d')}"
+        )
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+
+        if fmt == "docx":
+            file_path = filedialog.asksaveasfilename(
+                title="Зберегти як Word документ (.docx)",
+                defaultextension=".docx",
+                initialfile=f"{default_name}.docx",
+                filetypes=[("Word Document", "*.docx")],
+            )
+        else:
+            file_path = filedialog.asksaveasfilename(
+                title="Зберегти як PDF документ (.pdf)",
+                defaultextension=".pdf",
+                initialfile=f"{default_name}.pdf",
+                filetypes=[("PDF Document", "*.pdf")],
+            )
+        root.destroy()
+
+        if not file_path:
+            return
+
+        try:
+            if full_handbook:
+                ReferenceExporter.export_full_handbook_docx(file_path)
+            elif fmt == "docx":
+                ReferenceExporter.export_groups_to_docx(
+                    [self.current_group],
+                    file_path,
+                    title=f"Нотатки: {self.current_group['name']}",
+                )
+            else:
+                ReferenceExporter.export_groups_to_pdf(
+                    [self.current_group],
+                    file_path,
+                    title=f"Нотатки: {self.current_group['name']}",
+                )
+
+            if self.page:
+                snack = ft.SnackBar(
+                    content=ft.Text(f"Файл успішно збережено: {Path(file_path).name}"),
+                    bgcolor=ft.Colors.GREEN_700,
+                )
+                self.page.overlay.append(snack)
+                snack.open = True
+                self.page.update()
+        except Exception as ex:
+            if self.page:
+                snack = ft.SnackBar(
+                    content=ft.Text(f"Помилка експорту: {ex}"),
+                    bgcolor=ft.Colors.RED_700,
+                )
+                self.page.overlay.append(snack)
+                snack.open = True
+                self.page.update()
+    
+    
     def _open_file_dialog(self, _):
         root = tk.Tk()
         root.withdraw()
