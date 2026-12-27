@@ -41,10 +41,19 @@ LOCALE_TEXTS = {
         "next_month": "Наступний місяць",
         "hour_label": "Год",
         "minute_label": "Хв",
+        "all_day": "На весь день",
+        "repeat_yearly": "Щороку",
+        "all_day_badge": "Весь день",
+        "yearly_badge": "Щороку",
         "title_hint": "Назва події...",
         "add_event": "Додати подію",
-        "no_events": "На цю дату подій немає.\nДодай подію з часом зверху.",
+        "no_events": "На цю дату подій немає.\nДодай подію з часом або на весь день.",
         "delete_tooltip": "Видалити подію",
+        "del_dialog_title": "Видалити повторювану подію?",
+        "del_dialog_text": "Ця подія повторюється щороку. Видалити її лише за цей рік чи з усіх років?",
+        "del_only_year": "Лише цей рік",
+        "del_all_years": "З усіх років",
+        "cancel": "Скасувати",
         "err_no_title": "Введи назву події",
         "err_non_digits": "Час має складатися з цифр (напр. 14 : 30)",
         "err_bad_time": "Некоректний час (години 0–23, хвилини 0–59)",
@@ -88,10 +97,19 @@ LOCALE_TEXTS = {
         "next_month": "Next month",
         "hour_label": "Hr",
         "minute_label": "Min",
+        "all_day": "All day",
+        "repeat_yearly": "Repeat yearly",
+        "all_day_badge": "All day",
+        "yearly_badge": "Yearly",
         "title_hint": "Event title...",
         "add_event": "Add event",
-        "no_events": "No events on this date.\nAdd an event with time above.",
+        "no_events": "No events on this date.\nAdd a timed or all-day event above.",
         "delete_tooltip": "Delete event",
+        "del_dialog_title": "Delete recurring event?",
+        "del_dialog_text": "This event repeats yearly. Delete it only for this year or from all years?",
+        "del_only_year": "This year only",
+        "del_all_years": "All years",
+        "cancel": "Cancel",
         "err_no_title": "Enter an event title",
         "err_non_digits": "Time must contain digits only (e.g. 14 : 30)",
         "err_bad_time": "Invalid time (hours 0–23, minutes 0–59)",
@@ -119,18 +137,13 @@ class CalendarView(ft.Container):
 
         t = self._t()
 
-        # Заголовок поточного місяця та року
         self.month_label = ft.Text(
             "",
             size=20,
             weight=ft.FontWeight.BOLD,
             color=ft.Colors.BLACK_87,
         )
-
-        self.today_btn = ft.TextButton(
-            content=t["today"],
-            on_click=self._go_today,
-        )
+        self.today_btn = ft.TextButton(content=t["today"], on_click=self._go_today)
         self.prev_month_btn = ft.IconButton(
             icon=ft.Icons.CHEVRON_LEFT_ROUNDED,
             tooltip=t["prev_month"],
@@ -154,13 +167,9 @@ class CalendarView(ft.Container):
             ),
         )
 
-        # Рядок назв днів тижня
         self.weekdays_row = ft.Row(alignment=ft.MainAxisAlignment.SPACE_AROUND)
-
-        # Сітка днів місяця
         self.calendar_grid = ft.Column(spacing=6, expand=True)
 
-        # Заголовок правої панелі (обрана дата)
         self.selected_date_label = ft.Text(
             "",
             size=18,
@@ -168,7 +177,6 @@ class CalendarView(ft.Container):
             color=ft.Colors.BLACK_87,
         )
 
-        # Поля для введення часу (години та хвилини)
         self.hour_input = ft.TextField(
             hint_text="14",
             label=t["hour_label"],
@@ -189,8 +197,18 @@ class CalendarView(ft.Container):
             border=ft.OutlineInputBorder(border_radius=8),
             content_padding=ft.Padding(left=6, top=4, right=6, bottom=4),
         )
+        self.colon_text = ft.Text(":", size=18, weight=ft.FontWeight.BOLD)
 
-        # Поле назви події — нижче під годиною і хвилиною
+        self.all_day_checkbox = ft.Checkbox(
+            label=t["all_day"],
+            value=False,
+            on_change=self._on_all_day_change,
+        )
+        self.repeat_yearly_checkbox = ft.Checkbox(
+            label=t["repeat_yearly"],
+            value=False,
+        )
+
         self.event_title_input = ft.TextField(
             hint_text=t["title_hint"],
             bgcolor=ft.Colors.WHITE,
@@ -216,14 +234,8 @@ class CalendarView(ft.Container):
             color=ft.Colors.RED_600,
             visible=False,
         )
+        self.events_list = ft.ListView(expand=True, spacing=8)
 
-        # Прокручуваний список подій обраного дня
-        self.events_list = ft.ListView(
-            expand=True,
-            spacing=8,
-        )
-
-        # Ліва колонка: Календарна сітка
         left_calendar_panel = ft.Container(
             width=480,
             padding=15,
@@ -232,7 +244,6 @@ class CalendarView(ft.Container):
             content=ft.Column(
                 spacing=12,
                 controls=[
-                    # Навігація по місяцях + кнопка мови
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -240,23 +251,15 @@ class CalendarView(ft.Container):
                             ft.Row(
                                 spacing=2,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    self.prev_month_btn,
-                                    self.month_label,
-                                ],
+                                controls=[self.prev_month_btn, self.month_label],
                             ),
                             ft.Row(
                                 spacing=4,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    self.today_btn,
-                                    self.next_month_btn,
-                                    self.lang_btn,
-                                ],
+                                controls=[self.today_btn, self.next_month_btn, self.lang_btn],
                             ),
                         ],
                     ),
-                    # Дні тижня
                     self.weekdays_row,
                     ft.Divider(height=2, color=ft.Colors.BLACK_26),
                     self.calendar_grid,
@@ -264,14 +267,13 @@ class CalendarView(ft.Container):
             ),
         )
 
-        # Права колонка: Події вибраної дати
         right_events_panel = ft.Container(
             expand=True,
             padding=15,
             bgcolor=ft.Colors.WHITE_60 if hasattr(ft.Colors, "WHITE_60") else ft.Colors.WHITE,
             border_radius=12,
             content=ft.Column(
-                spacing=10,
+                spacing=8,
                 controls=[
                     ft.Row(
                         spacing=8,
@@ -281,26 +283,26 @@ class CalendarView(ft.Container):
                         ],
                     ),
                     ft.Divider(height=4, color=ft.Colors.BLACK_26),
-                    # Форма створення події: 1) Година та хвилина, 2) Назва події нижче
                     ft.Column(
-                        spacing=8,
+                        spacing=6,
                         controls=[
                             ft.Row(
                                 spacing=6,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 controls=[
                                     self.hour_input,
-                                    ft.Text(":", size=18, weight=ft.FontWeight.BOLD),
+                                    self.colon_text,
                                     self.minute_input,
+                                    self.all_day_checkbox,
                                 ],
                             ),
+                            self.repeat_yearly_checkbox,
                             self.event_title_input,
                         ],
                     ),
                     self.error_text,
                     self.add_event_btn,
                     ft.Divider(height=4, color=ft.Colors.BLACK_26),
-                    # Список подій
                     self.events_list,
                 ],
             ),
@@ -325,6 +327,14 @@ class CalendarView(ft.Container):
     def _date_key(self, d: date) -> str:
         return d.strftime("%Y-%m-%d")
 
+    def _on_all_day_change(self, e):
+        is_all_day = bool(e.control.value)
+        self.hour_input.disabled = is_all_day
+        self.minute_input.disabled = is_all_day
+        self.colon_text.opacity = 0.35 if is_all_day else 1.0
+        self.error_text.visible = False
+        self._safe_update()
+
     def _apply_locale(self):
         t = self._t()
         self.today_btn.content = t["today"]
@@ -335,6 +345,8 @@ class CalendarView(ft.Container):
 
         self.hour_input.label = t["hour_label"]
         self.minute_input.label = t["minute_label"]
+        self.all_day_checkbox.label = t["all_day"]
+        self.repeat_yearly_checkbox.label = t["repeat_yearly"]
         self.event_title_input.hint_text = t["title_hint"]
         self.add_event_btn.content = t["add_event"]
 
@@ -411,7 +423,9 @@ class CalendarView(ft.Container):
 
                 cell_date = date(self.view_year, self.view_month, day_num)
                 cell_key = self._date_key(cell_date)
-                has_events = bool(all_events.get(cell_key))
+                day_events = all_events.get(cell_key, [])
+                has_events = bool(day_events)
+                has_yearly = any(e.get("repeat_yearly") for e in day_events)
                 is_selected = cell_date == self.selected_date
                 is_today = cell_date == self.today
 
@@ -425,17 +439,18 @@ class CalendarView(ft.Container):
                     bg_color = ft.Colors.GREY_100
                     text_color = ft.Colors.BLACK_87
 
-                border = (
-                    ft.Border.all(2, "#FF5252")
-                    if is_today
-                    else None
+                border = ft.Border.all(2, "#FF5252") if is_today else None
+                dot_color = (
+                    ft.Colors.WHITE
+                    if is_selected
+                    else ("#8088FF" if has_yearly else "#FF80C8")
                 )
 
                 dot_indicator = ft.Container(
                     width=6,
                     height=6,
                     border_radius=3,
-                    bgcolor=ft.Colors.WHITE if is_selected else "#FF80C8",
+                    bgcolor=dot_color,
                     visible=has_events,
                 )
 
@@ -465,36 +480,46 @@ class CalendarView(ft.Container):
                 week_cells.append(day_cell)
 
             self.calendar_grid.controls.append(
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_AROUND,
-                    controls=week_cells,
-                )
+                ft.Row(alignment=ft.MainAxisAlignment.SPACE_AROUND, controls=week_cells)
             )
 
     def _add_event(self, _=None):
         t = self._t()
         title = (self.event_title_input.value or "").strip()
-        raw_h = (self.hour_input.value or "09").strip()
-        raw_m = (self.minute_input.value or "00").strip()
+        all_day = bool(self.all_day_checkbox.value)
+        repeat_yearly = bool(self.repeat_yearly_checkbox.value)
 
         if not title:
             self._show_error(t["err_no_title"])
             return
 
-        if not (raw_h.isdigit() and raw_m.isdigit()):
-            self._show_error(t["err_non_digits"])
-            return
+        if all_day:
+            formatted_time = "00:00"
+        else:
+            raw_h = (self.hour_input.value or "09").strip()
+            raw_m = (self.minute_input.value or "00").strip()
 
-        hour = int(raw_h)
-        minute = int(raw_m)
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            self._show_error(t["err_bad_time"])
-            return
+            if not (raw_h.isdigit() and raw_m.isdigit()):
+                self._show_error(t["err_non_digits"])
+                return
 
-        formatted_time = f"{hour:02d}:{minute:02d}"
+            hour = int(raw_h)
+            minute = int(raw_m)
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                self._show_error(t["err_bad_time"])
+                return
+
+            formatted_time = f"{hour:02d}:{minute:02d}"
+
         date_str = self._date_key(self.selected_date)
+        self.storage.add_event(
+            date_str=date_str,
+            time_str=formatted_time,
+            title=title,
+            all_day=all_day,
+            repeat_yearly=repeat_yearly,
+        )
 
-        self.storage.add_event(date_str, formatted_time, title)
         self.event_title_input.value = ""
         self.error_text.visible = False
 
@@ -502,9 +527,46 @@ class CalendarView(ft.Container):
         self._render_events()
         self._safe_update()
 
-    def _delete_event(self, event_id: int):
+    def _request_delete_event(self, event: dict):
         date_str = self._date_key(self.selected_date)
-        self.storage.delete_event(date_str, event_id)
+        if event.get("repeat_yearly") and self.page is not None:
+            t = self._t()
+
+            def close_dialog(_=None):
+                dialog.open = False
+                if self.page is not None:
+                    self.page.update()
+
+            def delete_scope(all_years: bool):
+                close_dialog()
+                self.storage.delete_event(date_str, event["id"], delete_all_years=all_years)
+                self._render_calendar()
+                self._render_events()
+                self._safe_update()
+
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(t["del_dialog_title"]),
+                content=ft.Text(t["del_dialog_text"], size=13),
+                actions=[
+                    ft.TextButton(content=t["cancel"], on_click=close_dialog),
+                    ft.TextButton(
+                        content=t["del_only_year"],
+                        on_click=lambda _: delete_scope(False),
+                    ),
+                    ft.Button(
+                        content=t["del_all_years"],
+                        on_click=lambda _: delete_scope(True),
+                        style=ft.ButtonStyle(bgcolor="#FFCDD2", color=ft.Colors.BLACK),
+                    ),
+                ],
+            )
+            self.page.overlay.append(dialog)
+            dialog.open = True
+            self.page.update()
+            return
+
+        self.storage.delete_event(date_str, event["id"], delete_all_years=False)
         self._render_calendar()
         self._render_events()
         self._safe_update()
@@ -540,25 +602,56 @@ class CalendarView(ft.Container):
             )
         else:
             for ev in events:
+                is_all_day = bool(ev.get("all_day"))
+                is_yearly = bool(ev.get("repeat_yearly"))
+
+                badge_text = t["all_day_badge"] if is_all_day else ev["time"]
+                badge_bg = "#80FFB7" if is_all_day else "#80C8FF"
+
+                badges = [
+                    ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                        bgcolor=badge_bg,
+                        border_radius=6,
+                        content=ft.Text(
+                            badge_text,
+                            size=12,
+                            weight=ft.FontWeight.BOLD,
+                            color=ft.Colors.BLACK,
+                        ),
+                    )
+                ]
+                if is_yearly:
+                    badges.append(
+                        ft.Container(
+                            padding=ft.Padding.symmetric(horizontal=6, vertical=3),
+                            bgcolor="#EEF2FF",
+                            border_radius=6,
+                            content=ft.Row(
+                                spacing=3,
+                                tight=True,
+                                controls=[
+                                    ft.Icon(ft.Icons.REPEAT_ROUNDED, size=12, color="#8088FF"),
+                                    ft.Text(
+                                        t["yearly_badge"],
+                                        size=11,
+                                        weight=ft.FontWeight.W_500,
+                                        color="#8088FF",
+                                    ),
+                                ],
+                            ),
+                        )
+                    )
+
                 card = ft.Container(
                     padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                     bgcolor=ft.Colors.WHITE,
                     border_radius=10,
                     content=ft.Row(
-                        spacing=10,
+                        spacing=8,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Container(
-                                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                                bgcolor="#80C8FF",
-                                border_radius=6,
-                                content=ft.Text(
-                                    ev["time"],
-                                    size=13,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=ft.Colors.BLACK,
-                                ),
-                            ),
+                            ft.Row(spacing=4, tight=True, controls=badges),
                             ft.Text(
                                 ev["title"],
                                 size=14,
@@ -570,7 +663,7 @@ class CalendarView(ft.Container):
                                 icon_size=18,
                                 icon_color=ft.Colors.RED_400,
                                 tooltip=t["delete_tooltip"],
-                                on_click=lambda _, eid=ev["id"]: self._delete_event(eid),
+                                on_click=lambda _, item=ev: self._request_delete_event(item),
                             ),
                         ],
                     ),
